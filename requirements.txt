@@ -1,0 +1,6 @@
+mlflow==2.22.0
+dagshub
+scikit-learn
+pandas
+fastapi
+uvicorn[standard]
