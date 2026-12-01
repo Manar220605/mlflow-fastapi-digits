@@ -1,0 +1,70 @@
+# GitHub Actions workflow: builds the Docker image (which fetches the latest model
+# from DagsHub through MLflow) and checks that the /predict endpoint works.
+
+name: Build Docker image
+
+# WHEN it runs
+on:
+  push:
+    branches: [main]      # automatically, on every push to main
+  workflow_dispatch:      # manually, with the "Run workflow" button in the Actions tab
+                          # (useful after retraining: rebuild to pick up the new latest model)
+
+jobs:
+  build:
+    # A fresh Ubuntu machine provided by GitHub (Docker is already installed on it)
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1) Download the repository's code onto the machine
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      # 2) Enable Docker Buildx (BuildKit), needed for the build secrets used in the Dockerfile
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # 3) Build the image. The Dockerfile runs download_model.py, which fetches
+      #    models:/digits-model/latest from DagsHub during the build.
+      - name: Build image (fetches latest model from DagsHub)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true          # keep the image on this machine so the next step can run it
+          push: false         # not pushed to a registry (the assignment only asks to build it)
+          tags: digits-api:latest
+          build-args: |
+            MODEL_CACHEBUST=${{ github.run_id }}
+          # run_id is new on every run -> Docker never reuses an old cached model
+          secrets: |
+            mlflow_username=${{ secrets.MLFLOW_TRACKING_USERNAME }}
+            mlflow_password=${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+          # The names on the left match the Dockerfile's --mount=type=secret,id=... .
+          # The values come from GitHub Secrets: encrypted, hidden as *** in logs,
+          # and never written into the image.
+
+      # 4) Smoke test: start the container and send a real handwritten "0".
+      #    If the model or app is broken, this step fails and the run turns red.
+      - name: Test /predict in the container
+        run: |
+          docker run -d --name api -p 8000:8000 digits-api:latest
+
+          # wait until the app is up (max ~60 s)
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:8000/docs > /dev/null && break
+            sleep 2
+          done
+
+          curl -sf -X POST http://localhost:8000/predict \
+            -H "Content-Type: application/json" \
+            -d '{"pixels":[0,0,5,13,9,1,0,0,0,0,13,15,10,15,5,0,0,3,15,2,0,11,8,0,0,4,12,0,0,8,8,0,0,5,8,0,0,9,8,0,0,4,11,0,1,12,7,0,0,2,14,5,10,12,0,0,0,0,6,13,10,0,0,0]}' \
+            | tee response.json
+          echo
+
+          # fail the job unless the answer is 0
+          grep -q '"prediction":0' response.json
+
+      # If anything above failed, print the container's logs to help debugging
+      - name: Show container logs on failure
+        if: failure()
+        run: docker logs api || true

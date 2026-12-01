@@ -1,0 +1,24 @@
+# Files Docker must NOT send to the build (the "build context").
+# Smaller context = faster builds, and nothing secret or local leaks into the image.
+
+# Local virtual environment: hundreds of MB of Windows packages, useless in a Linux
+# container. The image installs its own packages from requirements.txt.
+.venv/
+
+# Locally downloaded model. Excluded ON PURPOSE so the image cannot reuse it:
+# the build is forced to fetch the latest model from DagsHub (assignment requirement).
+model/
+
+# Local MLflow run data (our runs live on DagsHub, not here)
+mlruns/
+mlartifacts/
+
+# Python's temporary compiled files
+__pycache__/
+*.pyc
+
+# Git history: not needed to run the app
+.git/
+
+# Possible secrets (tokens, passwords) must never end up in an image
+.env
